@@ -1020,7 +1020,7 @@ function edgeTurn(dt) {
 /* ---------------- Points & global leaderboard ----------------
    Shared JSON bin (same setup as Freddy Flames). Entries are [initials, points, level].
    Ranking: highest level reached first, points break ties. */
-const LB_URL = 'https://json.extendsclass.com/bin/a12a9d4d8385';
+const LB_URL = 'https://dhf-leaderboards.dhfm91.workers.dev/v1/quack'; // shared leaderboard service (Cloudflare Worker): GET = top 10, POST = submit one score
 const lbReadJson = async r => { const t = await r.text(), i = t.search(/<!doctype|<html/i); return JSON.parse(i < 0 ? t : t.slice(0, i)); }; // the score host sometimes tacks a web page onto its reply; read only the JSON part
 const LB_SIZE = 10, LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ.-!';
 const DUCK_POINTS = { duckling: 100, mallard: 300, goose: 800, muscovy: 3000 };
@@ -1047,7 +1047,7 @@ async function submitScore(n, sc, lv) {
   try { list = cleanBoard(await lbReadJson(await lbRequest({}))); lbOnline = true; } catch (e) { lbOnline = false; }
   hiscores = cleanBoard(list.concat([[n, sc, lv]])); justAdded = [n, sc, lv]; saveHi();
   if (!lbOnline) return;
-  try { await lbRequest({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(hiscores) }); } catch (e) { lbOnline = false; }
+  try { hiscores = cleanBoard(await lbReadJson(await lbRequest({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([n, sc, lv]) }))); saveHi(); } catch (e) { lbOnline = false; }
 }
 const beats = (lv, sc, r) => lv > r[2] || (lv === r[2] && sc > r[1]);
 const qualifies = (lv, sc) => sc > 0 && (hiscores.length < LB_SIZE || beats(lv, sc, hiscores[hiscores.length - 1]));
