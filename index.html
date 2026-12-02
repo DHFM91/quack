@@ -1024,7 +1024,7 @@ const LB_URL = 'https://dhf-leaderboards.dhfm91.workers.dev/v1/quack'; // shared
 const lbReadJson = async r => { const t = await r.text(), i = t.search(/<!doctype|<html/i); return JSON.parse(i < 0 ? t : t.slice(0, i)); }; // the score host sometimes tacks a web page onto its reply; read only the JSON part
 const LB_SIZE = 10, LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ.-!';
 const DUCK_POINTS = { duckling: 100, mallard: 300, goose: 800, muscovy: 3000 };
-let score = 0, hiscores = loadHi(), lbOnline = false, lbPending = null, justAdded = null, entry = null, deadChecked = false;
+let score = 0, hiscores = loadHi(), lbOnline = false, lbTooSoon = false, lbPending = null, justAdded = null, entry = null, deadChecked = false; // lbTooSoon: score turned away, too soon after the last one
 let bonus = { clear: 0, fed: 0, time: 0 };
 function loadHi() { try { const s = JSON.parse(localStorage.getItem('quack.board')); if (Array.isArray(s)) return cleanBoard(s); } catch (e) {} return []; }
 function saveHi() { try { localStorage.setItem('quack.board', JSON.stringify(hiscores)); } catch (e) {} }
@@ -1040,14 +1040,16 @@ async function lbRequest(opts) {
   finally { clearTimeout(t); }
 }
 async function refreshBoard() {
+  lbTooSoon = false;
   try { hiscores = cleanBoard(await lbReadJson(await lbRequest({}))); lbOnline = true; saveHi(); } catch (e) { lbOnline = false; }
 }
 async function submitScore(n, sc, lv) {
-  let list = hiscores;
+  let list = hiscores; lbTooSoon = false;
   try { list = cleanBoard(await lbReadJson(await lbRequest({}))); lbOnline = true; } catch (e) { lbOnline = false; }
   hiscores = cleanBoard(list.concat([[n, sc, lv]])); justAdded = [n, sc, lv]; saveHi();
   if (!lbOnline) return;
-  try { hiscores = cleanBoard(await lbReadJson(await lbRequest({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([n, sc, lv]) }))); saveHi(); } catch (e) { lbOnline = false; }
+  try { hiscores = cleanBoard(await lbReadJson(await lbRequest({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([n, sc, lv]) }))); saveHi(); }
+  catch (e) { if (String(e && e.message).includes('429')) { lbTooSoon = true; hiscores = list; justAdded = null; saveHi(); } else lbOnline = false; }
 }
 const beats = (lv, sc, r) => lv > r[2] || (lv === r[2] && sc > r[1]);
 const qualifies = (lv, sc) => sc > 0 && (hiscores.length < LB_SIZE || beats(lv, sc, hiscores[hiscores.length - 1]));
@@ -1078,7 +1080,7 @@ function updateInitials(dt) { // touch: move stick up/down picks the letter, lef
   entry.sx = sx;
 }
 function drawBoard(y0) {
-  txt(lbOnline ? 'TOP DUCK FEEDERS' : 'TOP DUCK FEEDERS (OFFLINE)', W / 2, y0, 8, '#ffcf4a', 'center');
+  txt(!lbOnline ? 'TOP DUCK FEEDERS (OFFLINE)' : lbTooSoon ? 'TOP DUCK FEEDERS (TOO SOON - NOT SAVED)' : 'TOP DUCK FEEDERS', W / 2, y0, 8, '#ffcf4a', 'center');
   for (let i = 0; i < LB_SIZE; i++) {
     const r = hiscores[i], y = y0 + 14 + i * 11;
     const hi = r && justAdded && r[0] === justAdded[0] && r[1] === justAdded[1] && r[2] === justAdded[2];
