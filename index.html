@@ -1023,6 +1023,9 @@ function edgeTurn(dt) {
 const LB_URL = 'https://dhf-leaderboards.dhfm91.workers.dev/v1/quack'; // shared leaderboard service (Cloudflare Worker): GET = top 10, POST = submit one score
 const lbReadJson = async r => { const t = await r.text(), i = t.search(/<!doctype|<html/i); return JSON.parse(i < 0 ? t : t.slice(0, i)); }; // the score host sometimes tacks a web page onto its reply; read only the JSON part
 const LB_SIZE = 10, LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ.-!';
+// Blocked initials: refused at entry so the player can pick something else. Same list in every game and on the server.
+const BLOCKED_INITIALS = new Set(("ASS AZZ BCH CNT COK CLT CUM DCK DIC DIK DIX FAG FAP FCK FGT FKN FKU FUC FUK FUQ FUX GAY HOE JAP JIZ JZZ " +
+  "KKK KNT KYK KYS NGA NGR NIG NIP NZI PNS POS SEX SHT SUK SUX TIT TTS VAG WOP WTF XXX").split(" "));
 const DUCK_POINTS = { duckling: 100, mallard: 300, goose: 800, muscovy: 3000 };
 let score = 0, hiscores = loadHi(), lbOnline = false, lbTooSoon = false, lbPending = null, justAdded = null, entry = null, deadChecked = false; // lbTooSoon: score turned away, too soon after the last one
 let bonus = { clear: 0, fed: 0, time: 0 };
@@ -1047,9 +1050,13 @@ async function submitScore(n, sc, lv) {
   let list = hiscores; lbTooSoon = false;
   try { list = cleanBoard(await lbReadJson(await lbRequest({}))); lbOnline = true; } catch (e) { lbOnline = false; }
   hiscores = cleanBoard(list.concat([[n, sc, lv]])); justAdded = [n, sc, lv]; saveHi();
-  if (!lbOnline) return;
+  if (!lbOnline) return false;
   try { hiscores = cleanBoard(await lbReadJson(await lbRequest({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([n, sc, lv]) }))); saveHi(); }
-  catch (e) { if (String(e && e.message).includes('429')) { lbTooSoon = true; hiscores = list; justAdded = null; saveHi(); } else lbOnline = false; }
+  catch (e) {
+    if (String(e && e.message).includes('422')) { hiscores = list; justAdded = null; saveHi(); return true; } // refused as inappropriate: caller returns to initials entry
+    if (String(e && e.message).includes('429')) { lbTooSoon = true; hiscores = list; justAdded = null; saveHi(); } else lbOnline = false;
+  }
+  return false;
 }
 const beats = (lv, sc, r) => lv > r[2] || (lv === r[2] && sc > r[1]);
 const qualifies = (lv, sc) => sc > 0 && (hiscores.length < LB_SIZE || beats(lv, sc, hiscores[hiscores.length - 1]));
@@ -1060,22 +1067,27 @@ function levelBonus(allFed) {
   score += bonus.clear + bonus.fed + bonus.time;
 }
 function initialsKey(e) { // typing on a keyboard during initials entry
-  if (/^[a-zA-Z.\-!]$/.test(e.key)) { if (!e.repeat) { entry.c[entry.pos] = LETTERS.indexOf(e.key.toUpperCase()); if (entry.pos < 2) entry.pos++; sfx.click(); } return true; }
+  if (/^[a-zA-Z.\-!]$/.test(e.key)) { if (!e.repeat) { entry.c[entry.pos] = LETTERS.indexOf(e.key.toUpperCase()); entry.flag = false; if (entry.pos < 2) entry.pos++; sfx.click(); } return true; }
   if (e.key === 'Backspace') { if (entry.pos > 0) entry.pos--; sfx.click(); return true; }
-  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { const d = e.key === 'ArrowUp' ? 1 : -1; entry.c[entry.pos] = (entry.c[entry.pos] + d + LETTERS.length) % LETTERS.length; sfx.click(); return true; }
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { const d = e.key === 'ArrowUp' ? 1 : -1; entry.c[entry.pos] = (entry.c[entry.pos] + d + LETTERS.length) % LETTERS.length; entry.flag = false; sfx.click(); return true; }
   if (e.key === 'ArrowLeft') { if (entry.pos > 0) entry.pos--; sfx.click(); return true; }
   if (e.key === 'ArrowRight') { entryNext(); return true; }
   return false;
 }
 function entryNext() {
   if (entry.pos < 2) { entry.pos++; sfx.click(); return; }
+  const nm = entry.c.map(i => LETTERS[i]).join('').toUpperCase();
+  if (BLOCKED_INITIALS.has(nm)) { entry.flag = true; sfx.click(); return; } // stay on entry, letters kept
+  entry.flag = false;
   state = 'saving'; stateT = 0; sfx.key();
-  submitScore(entry.c.map(i => LETTERS[i]).join(''), score, level).finally(() => { state = 'board'; stateT = 0; });
+  submitScore(nm, score, level).then(refused => {
+    if (refused) { entry.flag = true; entry.pos = 2; state = 'initials'; stateT = 0; } else { state = 'board'; stateT = 0; }
+  }, () => { state = 'board'; stateT = 0; });
 }
 function updateInitials(dt) { // touch: move stick up/down picks the letter, left/right moves between slots
   if (joy.id === null) { entry.rt = 0; entry.sx = 0; return; }
   const dv = joy.y < -0.5 ? 1 : joy.y > 0.5 ? -1 : 0, sx = joy.x > 0.6 ? 1 : joy.x < -0.6 ? -1 : 0;
-  if (dv) { entry.rt -= dt; if (entry.rt <= 0) { entry.c[entry.pos] = (entry.c[entry.pos] + dv + LETTERS.length) % LETTERS.length; entry.rt = entry.rt < -1 ? 0.09 : 0.3; sfx.click(); } } else entry.rt = 0;
+  if (dv) { entry.rt -= dt; if (entry.rt <= 0) { entry.c[entry.pos] = (entry.c[entry.pos] + dv + LETTERS.length) % LETTERS.length; entry.flag = false; entry.rt = entry.rt < -1 ? 0.09 : 0.3; sfx.click(); } } else entry.rt = 0;
   if (sx && sx !== entry.sx) { if (sx > 0) entryNext(); else if (entry.pos > 0) { entry.pos--; sfx.click(); } }
   entry.sx = sx;
 }
@@ -1791,6 +1803,7 @@ function render() {
       txt(LETTERS[entry.c[i]], x, 84, 16, on ? '#ff5a4a' : '#ffffff');
       if (on && blink) { ctx.fillStyle = '#ff5a4a'; ctx.fillRect(x, 104, 16, 2); }
     }
+    if (entry.flag) centerText([['FLAGGED AS POTENTIALLY', 129, 8, '#ff5a4a'], ['INAPPROPRIATE', 138, 8, '#ff5a4a']]);
     centerText([[`LEVEL ${level}   SCORE ${score}`, 118, 8, '#ffcf4a'],
       ...(touchMode || isTouchDevice
         ? [['LEFT STICK UP/DOWN: LETTER', 150, 8, '#9c8a72'], ['TAP RIGHT SIDE: NEXT', 164, 8, '#9c8a72']]
